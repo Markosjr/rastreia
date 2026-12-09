@@ -192,3 +192,31 @@ test("falha no histórico desfaz alteração do saldo; histórico é imutável",
     );
     db.close();
   }));
+
+test("reenvio da mesma operação não duplica saldo nem histórico", () =>
+  withDatabase((filename) => {
+    const db = createDatabase(filename);
+    const product = listProducts(db)[0];
+    const requestId = "11111111-1111-4111-8111-111111111111";
+    const input = {
+      type: "entrada",
+      productId: product.id,
+      quantity: 5,
+      destination: "A03",
+      requestId,
+    };
+    const first = moveStock(db, input);
+    const retried = moveStock(db, input);
+    assert.equal(retried.id, first.id);
+    assert.equal(getProduct(db, product.id)!.total, 5);
+    assert.equal(listMovements(db).length, 1);
+    assert.throws(
+      () => moveStock(db, { ...input, quantity: 6 }),
+      /já foi registrada com outros dados/,
+    );
+    db.close();
+    const reopened = createDatabase(filename);
+    assert.equal(moveStock(reopened, input).id, first.id);
+    assert.equal(getProduct(reopened, product.id)!.total, 5);
+    reopened.close();
+  }));

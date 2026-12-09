@@ -23,7 +23,7 @@ export default function Home() {
       <header className="page-header">
         <div>
           <div className="eyebrow">VISÃO GERAL</div>
-          <h1>Bom dia, equipe Horizonte</h1>
+          <h1>Olá, equipe Horizonte</h1>
           <p>Seu estoque, organizado em cada endereço.</p>
         </div>
         <div className="header-date">

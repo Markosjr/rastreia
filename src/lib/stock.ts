@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   addresses,
@@ -47,6 +48,7 @@ export function createDatabase(filename: string): DatabaseSync {
       origin TEXT CHECK(origin IN ('A01','A03','B08','C01') OR origin IS NULL),
       destination TEXT CHECK(destination IN ('A01','A03','B08','C01') OR destination IS NULL),
       operator TEXT NOT NULL,
+      request_id TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
       CHECK ((type='entrada' AND origin IS NULL AND destination IS NOT NULL) OR
              (type='saida' AND origin IS NOT NULL AND destination IS NULL) OR
@@ -82,6 +84,7 @@ let singleton: DatabaseSync | undefined;
 let currentPath: string | undefined;
 export function getDb(): DatabaseSync {
   const filename = path.resolve(
+    /* turbopackIgnore: true */
     process.env.DATABASE_PATH || "./data/rastreia.db",
   );
   if (!singleton || currentPath !== filename) {
@@ -165,17 +168,21 @@ export function getProduct(db: DatabaseSync, id: number): Product | null {
   };
 }
 
+const movementColumns = `SELECT m.id, m.product_id productId, p.code, p.description, m.type, m.quantity,
+  m.origin, m.destination, m.operator, m.created_at createdAt FROM movements m
+  JOIN products p ON p.id=m.product_id`;
+
 export function listMovements(
   db: DatabaseSync,
   limit = Number.MAX_SAFE_INTEGER,
 ): Movement[] {
   return db
-    .prepare(
-      `SELECT m.id, m.product_id productId, p.code, p.description, m.type, m.quantity,
-    m.origin, m.destination, m.operator, m.created_at createdAt FROM movements m
-    JOIN products p ON p.id=m.product_id ORDER BY m.created_at DESC,m.id DESC LIMIT ?`,
-    )
+    .prepare(`${movementColumns} ORDER BY m.created_at DESC,m.id DESC LIMIT ?`)
     .all(limit) as Movement[];
+}
+
+function getMovement(db: DatabaseSync, id: number): Movement {
+  return db.prepare(`${movementColumns} WHERE m.id=?`).get(id) as Movement;
 }
 
 function validAddress(value: unknown): string {
@@ -195,6 +202,7 @@ export function moveStock(
     quantity?: unknown;
     origin?: unknown;
     destination?: unknown;
+    requestId?: unknown;
   },
 ): Movement {
   const productId = Number(input.productId);
@@ -218,8 +226,44 @@ export function moveStock(
   const destination = type === "saida" ? null : validAddress(input.destination);
   if (type === "transferencia" && origin === destination)
     throw new StockError("Origem e destino devem ser endereços diferentes.");
+  const requestId =
+    input.requestId === undefined ? randomUUID() : String(input.requestId);
+  if (!/^[A-Za-z0-9-]{16,80}$/.test(requestId))
+    throw new StockError(
+      "Identificador da operação inválido. Recarregue a página e tente novamente.",
+    );
   db.exec("BEGIN IMMEDIATE");
   try {
+    const existing = db
+      .prepare(
+        "SELECT id,product_id productId,type,quantity,origin,destination FROM movements WHERE request_id=?",
+      )
+      .get(requestId) as
+      | {
+          id: number;
+          productId: number;
+          type: string;
+          quantity: number;
+          origin: string | null;
+          destination: string | null;
+        }
+      | undefined;
+    if (existing) {
+      if (
+        existing.productId !== productId ||
+        existing.type !== type ||
+        existing.quantity !== quantity ||
+        existing.origin !== origin ||
+        existing.destination !== destination
+      )
+        throw new StockError(
+          "Esta operação já foi registrada com outros dados. Recarregue a página antes de tentar novamente.",
+          409,
+        );
+      const movement = getMovement(db, existing.id);
+      db.exec("COMMIT");
+      return movement;
+    }
     if (!getProduct(db, productId))
       throw new StockError(
         "Produto não encontrado. Escolha um produto cadastrado.",
@@ -252,13 +296,21 @@ export function moveStock(
     const id = Number(
       db
         .prepare(
-          "INSERT INTO movements(product_id,type,quantity,origin,destination,operator) VALUES (?,?,?,?,?,?)",
+          "INSERT INTO movements(product_id,type,quantity,origin,destination,operator,request_id) VALUES (?,?,?,?,?,?,?)",
         )
-        .run(productId, type, quantity, origin, destination, operator)
-        .lastInsertRowid,
+        .run(
+          productId,
+          type,
+          quantity,
+          origin,
+          destination,
+          operator,
+          requestId,
+        ).lastInsertRowid,
     );
+    const movement = getMovement(db, id);
     db.exec("COMMIT");
-    return listMovements(db, 1).find((movement) => movement.id === id)!;
+    return movement;
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;

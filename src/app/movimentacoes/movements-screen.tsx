@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -35,6 +35,7 @@ export default function MovementsScreen({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const requestIdRef = useRef<string | null>(null);
   const selected = products.find((product) => product.id === Number(productId));
   const amount = Number(quantity);
   function lookup(code: string) {
@@ -56,6 +57,9 @@ export default function MovementsScreen({
     setNotice("");
     setSaving(true);
     try {
+      requestIdRef.current ??=
+        globalThis.crypto?.randomUUID?.() ??
+        `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
       const response = await fetch("/api/movements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -65,6 +69,7 @@ export default function MovementsScreen({
           quantity,
           origin,
           destination,
+          requestId: requestIdRef.current,
         }),
       });
       const data = await response.json();
@@ -77,6 +82,7 @@ export default function MovementsScreen({
       });
       if (productsResponse.ok) setProducts(await productsResponse.json());
       setQuantity("");
+      requestIdRef.current = null;
       setNotice(
         `${type === "entrada" ? "Entrada" : type === "saida" ? "Saída" : "Transferência"} de ${data.quantity} ${data.quantity === 1 ? "unidade" : "unidades"} registrada com sucesso.`,
       );
