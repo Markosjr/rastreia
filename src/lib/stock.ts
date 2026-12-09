@@ -1,29 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import {
+  addresses,
+  type Product,
+  type Movement,
+  type MovementType,
+} from "./model";
 
-export const addresses = ["A01", "A03", "B08", "C01"] as const;
 export const operator = "Operador demonstrativo";
-export type MovementType = "entrada" | "transferencia" | "saida";
-export type Product = {
-  id: number;
-  code: string;
-  description: string;
-  total: number;
-  balances: Record<string, number>;
-};
-export type Movement = {
-  id: number;
-  productId: number;
-  code: string;
-  description: string;
-  type: MovementType;
-  quantity: number;
-  origin: string | null;
-  destination: string | null;
-  createdAt: string;
-  operator: string;
-};
 
 const initialProducts = [
   ["PF-001", "Pastilha de freio"],
